@@ -279,6 +279,8 @@ Then in `.zed/sftp.json`:
 }
 ```
 
+The extension uses the local OpenSSH client (`ssh -G`) to resolve `HostName` and `Port`. An explicit `port` in `.zed/sftp.json` takes precedence. Keep the username and authentication settings in your project configuration. If OpenSSH is unavailable, use a DNS hostname or IP address directly.
+
 ### 2. Ignore Build Artifacts
 
 ```json

@@ -198,3 +198,32 @@ test("does not reconnect for an SFTP operation error", async () => {
   assert.equal(connectCount, 1);
   assert.equal(endCount, 0);
 });
+
+test("resolves the OpenSSH alias and honors the project port override", async (t) => {
+  const childProcess = require("node:child_process");
+  t.mock.method(childProcess, "execFile", (file, args, options, callback) => {
+    assert.deepEqual(args, ["-G", "--", "myserver"]);
+    callback(null, "hostname internal.example.com\r\nport 2222\r\n");
+  });
+  for (const port of [undefined, 2200]) {
+    const { client, transport } = createClient({ host: "myserver", port });
+    transport.connect = async (config) => {
+      assert.equal(config.host, "internal.example.com");
+      assert.equal(config.port, port ?? 2222);
+      assert.equal(config.username, "deploy");
+    };
+    await client.reconnect();
+  }
+});
+
+test("uses the literal endpoint when OpenSSH is unavailable", async (t) => {
+  t.mock.method(require("node:child_process"), "execFile", (file, args, options, callback) => {
+    callback(Object.assign(new Error("missing executable"), { code: "ENOENT" }));
+  });
+  const { client, transport } = createClient();
+  transport.connect = async (config) => {
+    assert.equal(config.host, "example.com");
+    assert.equal(config.port, 22);
+  };
+  await client.reconnect();
+});

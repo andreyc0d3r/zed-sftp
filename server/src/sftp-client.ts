@@ -1,8 +1,38 @@
 import Client from 'ssh2-sftp-client';
 import * as path from 'path';
 import * as fs from 'fs';
+import { execFile } from 'node:child_process';
 import { Connection } from 'vscode-languageserver';
 import { SftpConfig, ConfigManager } from './config';
+
+async function resolveEndpoint(host: string, port?: number) {
+  const direct = { host, port: port ?? 22 };
+  // Host tokens can be expanded by Match exec directives in the user's SSH config.
+  if (!/^[a-zA-Z0-9_.:][a-zA-Z0-9_.:%-]*$/.test(host)) return direct;
+
+  const ssh = process.platform === 'win32'
+    ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')
+    : 'ssh';
+  let stdout: string;
+  try {
+    stdout = await new Promise<string>((resolve, reject) => {
+      execFile(ssh, ['-G', '--', host], { timeout: 5000, windowsHide: true }, (error, output) => {
+        if (error) reject(error);
+        else resolve(output);
+      });
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return direct;
+    throw new Error(`OpenSSH could not resolve the configuration for ${host}`);
+  }
+
+  const hostname = /^hostname[ \t]+(\S+)[ \t]*\r?$/im.exec(stdout)?.[1];
+  const sshPort = Number(/^port[ \t]+(\d+)[ \t]*\r?$/im.exec(stdout)?.[1]);
+  if (!hostname || !Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) {
+    throw new Error(`Invalid endpoint in OpenSSH configuration for ${host}`);
+  }
+  return { host: hostname, port: port ?? sshPort };
+}
 
 export class SftpClient {
   private client: Client;
@@ -64,8 +94,7 @@ export class SftpClient {
   private async establishConnection(): Promise<void> {
     try {
       const connectConfig: any = {
-        host: this.config.host,
-        port: this.config.port || 22,
+        ...await resolveEndpoint(this.config.host, this.config.port),
         username: this.config.username,
       };
 

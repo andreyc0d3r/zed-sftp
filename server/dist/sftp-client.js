@@ -40,6 +40,38 @@ exports.SftpClient = void 0;
 const ssh2_sftp_client_1 = __importDefault(require("ssh2-sftp-client"));
 const path = __importStar(require("path"));
 const fs = __importStar(require("fs"));
+const node_child_process_1 = require("node:child_process");
+async function resolveEndpoint(host, port) {
+    const direct = { host, port: port ?? 22 };
+    // Host tokens can be expanded by Match exec directives in the user's SSH config.
+    if (!/^[a-zA-Z0-9_.:][a-zA-Z0-9_.:%-]*$/.test(host))
+        return direct;
+    const ssh = process.platform === 'win32'
+        ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')
+        : 'ssh';
+    let stdout;
+    try {
+        stdout = await new Promise((resolve, reject) => {
+            (0, node_child_process_1.execFile)(ssh, ['-G', '--', host], { timeout: 5000, windowsHide: true }, (error, output) => {
+                if (error)
+                    reject(error);
+                else
+                    resolve(output);
+            });
+        });
+    }
+    catch (error) {
+        if (error.code === 'ENOENT')
+            return direct;
+        throw new Error(`OpenSSH could not resolve the configuration for ${host}`);
+    }
+    const hostname = /^hostname[ \t]+(\S+)[ \t]*\r?$/im.exec(stdout)?.[1];
+    const sshPort = Number(/^port[ \t]+(\d+)[ \t]*\r?$/im.exec(stdout)?.[1]);
+    if (!hostname || !Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) {
+        throw new Error(`Invalid endpoint in OpenSSH configuration for ${host}`);
+    }
+    return { host: hostname, port: port ?? sshPort };
+}
 class SftpClient {
     constructor(config, connection, configManager) {
         this.isConnected = false;
@@ -86,8 +118,7 @@ class SftpClient {
     async establishConnection() {
         try {
             const connectConfig = {
-                host: this.config.host,
-                port: this.config.port || 22,
+                ...await resolveEndpoint(this.config.host, this.config.port),
                 username: this.config.username,
             };
             // Handle authentication
